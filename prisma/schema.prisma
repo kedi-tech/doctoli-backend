@@ -1,0 +1,949 @@
+// DÔCTÔLI — data model (BACKEND-REQUIREMENTS §4)
+// Money: integer GNF only. Line amounts use Int (32-bit), aggregates (ceilings,
+// consumption, batch totals, settlements, wallets) use BigInt. Rates are basis points.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Identity & sessions ─────────────────────────────
+
+enum App {
+  patient
+  pharmacy
+  courier
+  clinic
+  ops
+  governance
+  insurer
+}
+
+enum Role {
+  patient
+  pharmacien
+  coursier
+  medecin
+  accueil
+  AGENT
+  SUPERVISEUR
+  owner
+  administrator
+  reader
+  agent_sinistres
+  admin_assureur
+}
+
+model Account {
+  id              String         @id @default(cuid())
+  phone           String         @db.VarChar(9)
+  app             App
+  role            Role
+  fullName        String?        @db.VarChar(120)
+  establishmentId String?
+  insurerId       String?
+  active          Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  establishment   Establishment? @relation(fields: [establishmentId], references: [id])
+  insurer         Insurer?       @relation(fields: [insurerId], references: [id])
+  sessions        Session[]
+  patient         Patient?
+  courier         Courier?
+
+  @@unique([phone, app])
+  @@index([establishmentId])
+  @@index([insurerId])
+}
+
+model OtpChallenge {
+  id         String    @id @default(cuid())
+  phone      String    @db.VarChar(9)
+  app        App
+  codeHash   String    @db.VarChar(128)
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  ip         String?   @db.VarChar(64)
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, app, createdAt])
+  @@index([expiresAt])
+}
+
+model Session {
+  id                String    @id @default(cuid())
+  accountId         String
+  app               App
+  refreshTokenHash  String    @unique @db.VarChar(128)
+  previousTokenHash String?   @db.VarChar(128)
+  createdAt         DateTime  @default(now())
+  lastSeenAt        DateTime  @default(now())
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  revokedReason     String?   @db.VarChar(64)
+  userAgent         String?   @db.VarChar(255)
+  ip                String?   @db.VarChar(64)
+  account           Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+  @@index([previousTokenHash])
+}
+
+model IdempotencyKey {
+  id          String    @id @default(cuid())
+  accountId   String
+  key         String    @db.VarChar(128)
+  route       String    @db.VarChar(191)
+  requestHash String    @db.VarChar(64)
+  statusCode  Int?
+  response    Json?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@unique([accountId, key])
+  @@index([createdAt])
+}
+
+model AuditEntry {
+  id          String   @id @default(cuid())
+  actorId     String?
+  actorRole   String   @db.VarChar(32)
+  actorApp    String?  @db.VarChar(16)
+  action      String   @db.VarChar(64)
+  subjectType String   @db.VarChar(32)
+  subjectId   String   @db.VarChar(64)
+  before      Json?
+  after       Json?
+  ip          String?  @db.VarChar(64)
+  at          DateTime @default(now())
+
+  @@index([subjectType, subjectId])
+  @@index([actorId])
+  @@index([at])
+}
+
+model StoredFile {
+  id             String   @id @default(cuid())
+  purpose        String   @db.VarChar(32) // card_front | card_back | prescription | document
+  ownerAccountId String?
+  mime           String   @db.VarChar(64)
+  size           Int
+  iv             Bytes    @db.VarBinary(12)
+  tag            Bytes    @db.VarBinary(16)
+  data           Bytes    @db.LongBlob // AES-256-GCM ciphertext
+  createdAt      DateTime @default(now())
+}
+
+// ───────────────────────────── Insurance ─────────────────────────────
+
+model Insurer {
+  id                     String               @id
+  name                   String               @db.VarChar(120)
+  defaultAnnualCeiling   BigInt               @default(5000000)
+  defaultCoverageRateBps Int                  @default(8000)
+  createdAt              DateTime             @default(now())
+  companies              Company[]
+  members                InsuredMember[]
+  formulary              FormularyEntry[]
+  network                InsurerNetwork[]
+  accounts               Account[]
+  claims                 Claim[]
+  batches                ReimbursementBatch[]
+  fraudSignals           FraudSignal[]
+}
+
+model Company {
+  id        String          @id
+  name      String          @db.VarChar(120)
+  insurerId String
+  insurer   Insurer         @relation(fields: [insurerId], references: [id])
+  members   InsuredMember[]
+
+  @@index([insurerId])
+}
+
+enum MemberStatus {
+  en_attente
+  verifie
+  refuse
+  expire
+}
+
+model InsuredMember {
+  id            String        @id
+  insurerId     String
+  companyId     String?
+  policyNumber  String        @db.VarChar(64)
+  memberNumber  String        @db.VarChar(64)
+  holderName    String        @db.VarChar(120)
+  validUntil    DateTime
+  status        MemberStatus  @default(en_attente)
+  annualCeiling BigInt
+  consumed      BigInt        @default(0)
+  qrKey         String        @db.VarChar(64)
+  patientId     String?       @unique
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  insurer       Insurer       @relation(fields: [insurerId], references: [id])
+  company       Company?      @relation(fields: [companyId], references: [id])
+  patient       Patient?      @relation(fields: [patientId], references: [id])
+  beneficiaries Beneficiary[]
+  enrolments    Enrolment[]
+  vouchers      CareVoucher[]
+  claims        Claim[]
+  orders        Order[]
+
+  @@unique([insurerId, memberNumber])
+  @@index([status])
+}
+
+enum Relation {
+  titulaire
+  conjoint
+  enfant
+}
+
+model Beneficiary {
+  id              String        @id
+  memberId        String
+  fullName        String        @db.VarChar(120)
+  relation        Relation
+  coverageRateBps Int
+  member          InsuredMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  orders          Order[]
+  vouchers        CareVoucher[]
+  claims          Claim[]
+
+  @@index([memberId])
+}
+
+enum EnrolmentSource {
+  photo
+  manual
+}
+
+enum EnrolmentDecision {
+  verifie
+  refuse
+}
+
+model Enrolment {
+  id              String             @id @default(cuid())
+  memberId        String
+  source          EnrolmentSource
+  cardFrontFileId String?
+  cardBackFileId  String?
+  extractedFields Json
+  confidence      Json
+  decision        EnrolmentDecision?
+  decidedById     String?
+  decidedAt       DateTime?
+  reason          String?            @db.VarChar(255)
+  createdAt       DateTime           @default(now())
+  member          InsuredMember      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+}
+
+model QrNonce {
+  memberId String
+  nonce    String   @db.VarChar(64)
+  usedAt   DateTime @default(now())
+
+  @@id([memberId, nonce])
+  @@index([usedAt])
+}
+
+// ───────────────────────────── Patients ─────────────────────────────
+
+model Patient {
+  id               String         @id
+  accountId        String         @unique
+  firstName        String?        @db.VarChar(80)
+  lastName         String?        @db.VarChar(80)
+  birthDate        DateTime?
+  commune          String?        @db.VarChar(80)
+  insuranceSkipped Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+  account          Account        @relation(fields: [accountId], references: [id])
+  member           InsuredMember?
+  consents         Consent[]
+  orders           Order[]
+  consultations    Consultation[]
+}
+
+model Consent {
+  id          String   @id @default(cuid())
+  patientId   String
+  textVersion String   @db.VarChar(32)
+  consentedAt DateTime @default(now())
+  ip          String?  @db.VarChar(64)
+  patient     Patient  @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+}
+
+// ───────────────────────────── Network ─────────────────────────────
+
+enum EstablishmentKind {
+  hopital
+  clinique
+  pharmacie
+}
+
+enum EstablishmentStatus {
+  en_attente
+  actif
+  suspendu
+  refuse
+  resilie
+}
+
+enum CounterStatus {
+  ouverte
+  en_garde
+  fermee
+}
+
+model Establishment {
+  id            String                  @id
+  kind          EstablishmentKind
+  name          String                  @db.VarChar(120)
+  commune       String                  @db.VarChar(80)
+  address       String                  @db.VarChar(255)
+  lat           Float
+  lng           Float
+  phone         String                  @db.VarChar(20)
+  specialties   Json
+  weeklyHours   Json
+  onDutyUntil   DateTime?
+  status        EstablishmentStatus     @default(en_attente)
+  commissionBps Int                     @default(1200)
+  counterStatus CounterStatus           @default(fermee)
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  network       InsurerNetwork[]
+  documents     EstablishmentDocument[]
+  accounts      Account[]
+  stock         PharmacyStock[]
+  tariffs       ActTariff[]
+  orders        Order[]                 @relation("OrderPharmacy")
+  claims        Claim[]
+  vouchers      CareVoucher[]
+
+  @@index([kind, status])
+}
+
+model InsurerNetwork {
+  insurerId       String
+  establishmentId String
+  createdAt       DateTime      @default(now())
+  insurer         Insurer       @relation(fields: [insurerId], references: [id])
+  establishment   Establishment @relation(fields: [establishmentId], references: [id])
+
+  @@id([insurerId, establishmentId])
+  @@index([establishmentId])
+}
+
+enum DocumentStatus {
+  soumis
+  verifie
+  rejete
+}
+
+model EstablishmentDocument {
+  id              String         @id @default(cuid())
+  establishmentId String
+  type            String         @db.VarChar(64)
+  fileId          String?
+  status          DocumentStatus @default(soumis)
+  verifiedById    String?
+  verifiedAt      DateTime?
+  createdAt       DateTime       @default(now())
+  establishment   Establishment  @relation(fields: [establishmentId], references: [id])
+
+  @@index([establishmentId])
+}
+
+model ActTariff {
+  id              String        @id @default(cuid())
+  establishmentId String
+  act             String        @db.VarChar(64)
+  label           String        @db.VarChar(120)
+  tariff          Int
+  establishment   Establishment @relation(fields: [establishmentId], references: [id])
+
+  @@unique([establishmentId, act])
+}
+
+// ───────────────────────────── Catalogue ─────────────────────────────
+
+enum DispensingClass {
+  libre
+  sur_ordonnance
+}
+
+model CatalogueItem {
+  id              String           @id
+  name            String           @db.VarChar(160)
+  form            String?          @db.VarChar(80)
+  dispensingClass DispensingClass
+  stock           PharmacyStock[]
+  formulary       FormularyEntry[]
+}
+
+model PharmacyStock {
+  pharmacyId      String
+  catalogueItemId String
+  unitPrice       Int
+  inStock         Boolean       @default(true)
+  updatedAt       DateTime      @updatedAt
+  pharmacy        Establishment @relation(fields: [pharmacyId], references: [id])
+  item            CatalogueItem @relation(fields: [catalogueItemId], references: [id])
+
+  @@id([pharmacyId, catalogueItemId])
+  @@index([catalogueItemId])
+}
+
+model FormularyEntry {
+  insurerId                  String
+  catalogueItemId            String
+  covered                    Boolean
+  rateBps                    Int?
+  requiresPriorAuthorisation Boolean       @default(false)
+  insurer                    Insurer       @relation(fields: [insurerId], references: [id])
+  item                       CatalogueItem @relation(fields: [catalogueItemId], references: [id])
+
+  @@id([insurerId, catalogueItemId])
+}
+
+// ───────────────────────────── Prescriptions & orders ─────────────────────────────
+
+enum PrescriptionSource {
+  photo
+  electronic
+}
+
+model Prescription {
+  id                        String             @id
+  source                    PrescriptionSource
+  prescriberEstablishmentId String?
+  prescriberName            String             @db.VarChar(120)
+  issuedAt                  DateTime
+  lines                     Json
+  fingerprint               String             @db.VarChar(255)
+  voucherId                 String?
+  patientId                 String?
+  beneficiaryId             String?
+  imageFileId               String?
+  createdAt                 DateTime           @default(now())
+  order                     Order?
+
+  @@index([patientId])
+  @@index([fingerprint])
+}
+
+model PrescriptionFingerprint {
+  id          String   @id @default(cuid())
+  fingerprint String   @db.VarChar(255)
+  orderId     String   @unique
+  pharmacyId  String
+  createdAt   DateTime @default(now())
+
+  @@index([fingerprint])
+}
+
+enum OrderKind {
+  ORDONNANCE
+  DIRECT
+}
+
+enum Fulfilment {
+  retrait
+  livraison
+}
+
+enum OrderStatus {
+  EN_ATTENTE
+  EN_ATTENTE_ACCORD
+  PREPARE
+  EN_COURS_DE_LIVRAISON
+  LIVRE
+  LIVRAISON_ECHOUEE
+  REJETEE_PHARMACIE
+  ANNULEE_PATIENT
+  EXPIREE
+  ECHEC_PAIEMENT
+  RETOURNEE
+}
+
+enum QuoteStatus {
+  aucun
+  brouillon
+  envoye
+  accepte
+}
+
+enum PaymentMethod {
+  mobile_money
+  especes
+}
+
+enum PaymentStatus {
+  aucun
+  en_attente
+  confirme
+  echoue
+  a_encaisser
+  encaisse
+}
+
+model Order {
+  id                   String              @id
+  kind                 OrderKind
+  fulfilment           Fulfilment
+  status               OrderStatus         @default(EN_ATTENTE)
+  patientId            String
+  memberId             String?
+  beneficiaryId        String?
+  pharmacyId           String
+  prescriptionId       String?             @unique
+  requestedItems       Json?
+  paymentMethod        PaymentMethod
+  deliveryAddress      Json?
+  courierId            String?
+  quoteStatus          QuoteStatus         @default(aucun)
+  quoteSentAt          DateTime?
+  quoteExpiresAt       DateTime?
+  quoteApprovedAt      DateTime?
+  deliveryFee          Int                 @default(0)
+  totalAmount          Int                 @default(0)
+  insurerShare         Int                 @default(0)
+  patientShare         Int                 @default(0)
+  /// Insurer share reserved on the member ceiling at quote approval; released if the order fails.
+  reservedCeiling      Int                 @default(0)
+  paymentStatus        PaymentStatus       @default(aucun)
+  checks               Json?
+  retraitCode          String?             @db.VarChar(6)
+  handoverProof        Json?
+  pharmacistHandoverAt DateTime?
+  pharmacistHandoverBy String?
+  deliveryProof        Json?
+  rejectionReason      String?             @db.VarChar(255)
+  cancelReason         String?             @db.VarChar(255)
+  lastRelaunchAt       DateTime?
+  preparedAt           DateTime?
+  pickedUpAt           DateTime?
+  deliveredAt          DateTime?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  patient              Patient             @relation(fields: [patientId], references: [id])
+  pharmacy             Establishment       @relation("OrderPharmacy", fields: [pharmacyId], references: [id])
+  courier              Courier?            @relation(fields: [courierId], references: [id])
+  member               InsuredMember?      @relation(fields: [memberId], references: [id])
+  beneficiary          Beneficiary?        @relation(fields: [beneficiaryId], references: [id])
+  prescription         Prescription?       @relation(fields: [prescriptionId], references: [id])
+  lines                QuoteLine[]
+  events               OrderEvent[]
+  scans                CheckpointScan[]
+  receptionTokens      ReceptionToken[]
+  payments             Payment[]
+  attestations         ClinicAttestation[]
+  offers               CourierOffer[]
+
+  @@index([pharmacyId, status])
+  @@index([patientId, createdAt])
+  @@index([courierId, status])
+  @@index([status, updatedAt])
+}
+
+enum AuthorisationStatus {
+  non_requise
+  en_attente
+  accordee
+  refusee
+}
+
+model QuoteLine {
+  id                         String              @id @default(cuid())
+  orderId                    String
+  position                   Int
+  catalogueItemId            String?
+  name                       String              @db.VarChar(160)
+  quantity                   Int
+  unitPrice                  Int
+  amount                     Int
+  covered                    Boolean             @default(false)
+  coverageRateBps            Int                 @default(0)
+  requiresPriorAuthorisation Boolean             @default(false)
+  authorisationStatus        AuthorisationStatus @default(non_requise)
+  authorisationNumber        String?             @db.VarChar(64)
+  authorisationReason        String?             @db.VarChar(255)
+  authorisationDecidedBy     String?
+  authorisationDecidedAt     DateTime?
+  refused                    Boolean             @default(false)
+  insurerShare               Int                 @default(0)
+  patientShare               Int                 @default(0)
+  order                      Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([authorisationStatus])
+}
+
+model OrderEvent {
+  id        String       @id @default(cuid())
+  orderId   String
+  fromState OrderStatus?
+  toState   OrderStatus
+  actorId   String?
+  actorRole String?      @db.VarChar(32)
+  note      String?      @db.VarChar(255)
+  at        DateTime     @default(now())
+  order     Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, at])
+}
+
+enum AttestationStatus {
+  demandee
+  accordee
+  refusee
+}
+
+model ClinicAttestation {
+  id            String            @id @default(cuid())
+  orderId       String
+  clinicId      String
+  status        AttestationStatus @default(demandee)
+  requestedById String
+  decidedById   String?
+  decidedAt     DateTime?
+  createdAt     DateTime          @default(now())
+  order         Order             @relation(fields: [orderId], references: [id])
+
+  @@index([clinicId, status])
+}
+
+// ───────────────────────────── Delivery ─────────────────────────────
+
+enum Checkpoint {
+  pickup
+  reception
+}
+
+model CheckpointScan {
+  id              String     @id // client-generated scan id (idempotency)
+  orderId         String
+  checkpoint      Checkpoint
+  scannedAt       DateTime
+  receivedAt      DateTime   @default(now())
+  courierId       String
+  lat             Float?
+  lng             Float?
+  capturedOffline Boolean    @default(false)
+  accepted        Boolean
+  rejection       String?    @db.VarChar(64)
+  varianceMetres  Int?
+  flagged         Boolean    @default(false)
+  order           Order      @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+}
+
+model ReceptionToken {
+  id        String    @id @default(cuid())
+  orderId   String
+  code      String    @db.VarChar(6)
+  issuedAt  DateTime
+  rotatedAt DateTime?
+  order     Order     @relation(fields: [orderId], references: [id])
+
+  @@index([orderId, issuedAt])
+}
+
+model Courier {
+  id            String        @id
+  accountId     String        @unique
+  fullName      String        @db.VarChar(120)
+  badgeCode     String        @unique @db.VarChar(16)
+  online        Boolean       @default(false)
+  lastLat       Float?
+  lastLng       Float?
+  walletBalance BigInt        @default(0)
+  account       Account       @relation(fields: [accountId], references: [id])
+  wallet        WalletEntry[]
+  payouts       Payout[]
+  orders        Order[]
+}
+
+enum OfferStatus {
+  ouverte
+  acceptee
+  expiree
+  annulee
+}
+
+model CourierOffer {
+  id             String         @id @default(cuid())
+  orderId        String
+  zone           String         @db.VarChar(80)
+  distanceMetres Int
+  fee            Int
+  status         OfferStatus    @default(ouverte)
+  createdAt      DateTime       @default(now())
+  expiresAt      DateTime
+  acceptedById   String?
+  acceptedAt     DateTime?
+  order          Order          @relation(fields: [orderId], references: [id])
+  declines       OfferDecline[]
+
+  @@index([status, expiresAt])
+  @@index([orderId])
+}
+
+model OfferDecline {
+  offerId   String
+  courierId String
+  at        DateTime     @default(now())
+  offer     CourierOffer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@id([offerId, courierId])
+}
+
+model WalletEntry {
+  id        String   @id @default(cuid())
+  courierId String
+  amount    Int // signed: + gain, - payout
+  kind      String   @db.VarChar(16) // gain | retrait
+  orderId   String?  @unique
+  payoutId  String?  @unique
+  createdAt DateTime @default(now())
+  courier   Courier  @relation(fields: [courierId], references: [id])
+
+  @@index([courierId, createdAt])
+}
+
+model Payout {
+  id        String   @id
+  courierId String
+  amount    Int
+  status    String   @db.VarChar(16) // en_attente | paye | echoue
+  createdAt DateTime @default(now())
+  courier   Courier  @relation(fields: [courierId], references: [id])
+
+  @@index([courierId])
+}
+
+// ───────────────────────────── Payments ─────────────────────────────
+
+enum PaymentState {
+  en_attente
+  confirme
+  echoue
+}
+
+model Payment {
+  reference   String        @id
+  orderId     String
+  amount      Int
+  method      PaymentMethod
+  provider    String?       @db.VarChar(32)
+  status      PaymentState  @default(en_attente)
+  providerRef String?       @db.VarChar(128)
+  createdAt   DateTime      @default(now())
+  confirmedAt DateTime?
+  failedAt    DateTime?
+  order       Order         @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@index([status, createdAt])
+}
+
+// ───────────────────────────── Vouchers, claims, settlement ─────────────────────────────
+
+enum VoucherStatus {
+  emis
+  utilise
+  annule
+}
+
+model CareVoucher {
+  id              String        @id
+  memberId        String
+  beneficiaryId   String
+  establishmentId String
+  act             String        @db.VarChar(64)
+  actLabel        String        @db.VarChar(120)
+  tariff          Int
+  insurerShare    Int
+  patientShare    Int
+  status          VoucherStatus @default(emis)
+  issuedAt        DateTime      @default(now())
+  issuedById      String
+  usedAt          DateTime?
+  cancelledAt     DateTime?
+  member          InsuredMember @relation(fields: [memberId], references: [id])
+  beneficiary     Beneficiary   @relation(fields: [beneficiaryId], references: [id])
+  establishment   Establishment @relation(fields: [establishmentId], references: [id])
+
+  @@index([memberId])
+  @@index([establishmentId, issuedAt])
+}
+
+enum ClaimSource {
+  pharmacie
+  etablissement
+}
+
+enum ClaimStatus {
+  a_soumettre
+  soumise
+  validee
+  rejetee
+  payee
+}
+
+model Claim {
+  id              String              @id // FAC-<orderId> | FAC-<voucherId>
+  source          ClaimSource
+  orderId         String?             @unique
+  voucherId       String?             @unique
+  insurerId       String
+  establishmentId String
+  memberId        String
+  beneficiaryId   String?
+  lines           Json
+  claimedAmount   Int
+  patientShare    Int
+  approvedAmount  Int?
+  proof           Json?
+  fingerprint     String?             @db.VarChar(255)
+  varianceMetres  Int?
+  status          ClaimStatus         @default(soumise)
+  submittedAt     DateTime?
+  decidedAt       DateTime?
+  decidedById     String?
+  paidAt          DateTime?
+  rejectionCode   String?             @db.VarChar(64)
+  batchId         String?
+  createdAt       DateTime            @default(now())
+  insurer         Insurer             @relation(fields: [insurerId], references: [id])
+  member          InsuredMember       @relation(fields: [memberId], references: [id])
+  establishment   Establishment       @relation(fields: [establishmentId], references: [id])
+  beneficiary     Beneficiary?        @relation(fields: [beneficiaryId], references: [id])
+  batch           ReimbursementBatch? @relation(fields: [batchId], references: [id])
+
+  @@index([insurerId, status])
+  @@index([establishmentId, status])
+  @@index([memberId])
+}
+
+model ReimbursementBatch {
+  id              String    @id // BRD-…
+  insurerId       String
+  establishmentId String
+  total           BigInt
+  claimCount      Int
+  createdById     String
+  paidAt          DateTime?
+  createdAt       DateTime  @default(now())
+  insurer         Insurer   @relation(fields: [insurerId], references: [id])
+  claims          Claim[]
+
+  @@index([insurerId])
+}
+
+model FraudSignal {
+  id           String    @id @default(cuid())
+  insurerId    String
+  kind         String    @db.VarChar(32)
+  key          String    @unique @db.VarChar(191)
+  claimIds     Json
+  memberId     String?
+  active       Boolean   @default(true)
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  insurer      Insurer   @relation(fields: [insurerId], references: [id])
+
+  @@index([insurerId, kind, active])
+}
+
+// ───────────────────────────── Teleconsultation ─────────────────────────────
+
+enum ConsultationStatus {
+  en_attente
+  en_cours
+  repondue
+  cloturee
+}
+
+model Consultation {
+  id             String             @id
+  patientId      String
+  beneficiaryId  String?
+  clinicId       String?
+  motive         String             @db.VarChar(255)
+  symptoms       String             @db.Text
+  status         ConsultationStatus @default(en_attente)
+  triageFlags    Json?
+  priority       String?            @db.VarChar(16)
+  doctorId       String?
+  reply          String?            @db.Text
+  prescriptionId String?
+  createdAt      DateTime           @default(now())
+  repliedAt      DateTime?
+  patient        Patient            @relation(fields: [patientId], references: [id])
+
+  @@index([clinicId, status])
+  @@index([patientId])
+}
+
+// ───────────────────────────── Ops & governance ─────────────────────────────
+
+model Refund {
+  id            String   @id @default(cuid())
+  orderId       String
+  amount        Int
+  reason        String   @db.VarChar(255)
+  requestedById String
+  role          String   @db.VarChar(32)
+  createdAt     DateTime @default(now())
+
+  @@index([orderId])
+}
+
+model Incident {
+  id           String    @id @default(cuid())
+  orderId      String?
+  kind         String    @db.VarChar(48)
+  description  String    @db.VarChar(1000)
+  status       String    @default("ouvert") @db.VarChar(16)
+  createdById  String
+  resolvedById String?
+  resolution   String?   @db.VarChar(1000)
+  createdAt    DateTime  @default(now())
+  resolvedAt   DateTime?
+
+  @@index([status])
+}
+
+model Settlement {
+  id              String    @id @default(cuid())
+  establishmentId String
+  period          String    @db.VarChar(7) // YYYY-MM
+  volume          BigInt
+  commissionBps   Int
+  commission      BigInt
+  net             BigInt
+  status          String    @default("calcule") @db.VarChar(16) // calcule | paye
+  paidAt          DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([establishmentId, period])
+}

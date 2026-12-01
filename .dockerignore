@@ -1,0 +1,26 @@
+# ─── Secrets : jamais dans l'image ───
+.env
+.env.*
+!.env.example
+docker-config.sh
+*.pem
+*.key
+
+# ─── Dépendances et fichiers générés (reconstruits dans l'image, pour Linux) ───
+node_modules
+src/generated
+coverage
+*.log
+npm-debug.log*
+
+# ─── Inutile à l'exécution ───
+test
+scripts
+prisma/seed-assets
+.git
+.gitignore
+.vscode
+.idea
+*.md
+Dockerfile
+.dockerignore

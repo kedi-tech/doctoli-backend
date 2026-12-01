@@ -1,0 +1,53 @@
+# DÔCTÔLI backend + MySQL, demo mode: the OTP code is 000000 and no SMS is sent.
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?missing}
+      MYSQL_DATABASE: doctoli
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # Migrations, then the demo accounts. The seed refuses NODE_ENV=production.
+  migrate:
+    build:
+      context: .
+      target: migrate
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD}@mysql:3306/doctoli
+    command: sh -c "npx prisma migrate deploy && node prisma/seed.js"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Not production: the demo OTP is refused there. Not development either:
+      # that mode loads pino-pretty, a dev-only package missing from the image.
+      NODE_ENV: test
+      OTP_DEMO_ENABLED: "true"
+      SMS_ENABLED: "false"
+      DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD}@mysql:3306/doctoli
+      CORS_ORIGINS: http://${SERVER_IP}:3001,http://${SERVER_IP}:3002,http://${SERVER_IP}:3003,http://${SERVER_IP}:3004,http://${SERVER_IP}:3005,http://${SERVER_IP}:3006,http://${SERVER_IP}:3007
+      RATE_LIMIT_MAX: "2000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  mysql-data:

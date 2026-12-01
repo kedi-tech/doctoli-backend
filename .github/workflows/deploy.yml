@@ -29,7 +29,7 @@ jobs:
         uses: appleboy/ssh-action@v1.2.0
         env:
           SERVER_IP: ${{ secrets.SERVER_IP }}
-          # The backend's public address: http://SERVER_IP:3000 unless the
+          # The backend's public address: http://SERVER_IP:3008 unless the
           # organisation variable API_URL is set (e.g. https://doctoli.kedi-tech.com).
           API_URL: ${{ vars.API_URL }}
         with:

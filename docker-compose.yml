@@ -47,7 +47,7 @@ services:
       # serves https://doctoli.kedi-tech.com, so rate limits use the visitor's IP.
       TRUST_PROXY: "false"
     ports:
-      - "3000:3000"
+      - "3008:3000"
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -43,8 +43,9 @@ services:
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD}@mysql:3306/doctoli
       CORS_ORIGINS: http://${SERVER_IP}:3001,http://${SERVER_IP}:3002,http://${SERVER_IP}:3003,http://${SERVER_IP}:3004,http://${SERVER_IP}:3005,http://${SERVER_IP}:3006,http://${SERVER_IP}:3007
       RATE_LIMIT_MAX: "2000"
-      # Behind the server's reverse proxy (https://doctoli.kedi-tech.com): rate limits use the visitor's IP.
-      TRUST_PROXY: "true"
+      # Reached directly on the IP for now. Set to "true" once a reverse proxy
+      # serves https://doctoli.kedi-tech.com, so rate limits use the visitor's IP.
+      TRUST_PROXY: "false"
     ports:
       - "3000:3000"
     depends_on:

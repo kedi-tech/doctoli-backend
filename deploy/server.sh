@@ -16,5 +16,6 @@ if [ ! -f "$SECRETS" ]; then
   echo "Created $SECRETS"
 fi
 { cat "$SECRETS"; echo "SERVER_IP=$1"; } > .env
-docker compose -p doctoli-backend up -d --build --remove-orphans
+LOCK=; command -v flock >/dev/null && LOCK="flock $HOME/doctoli/.build.lock"
+$LOCK docker compose -p doctoli-backend up -d --build --remove-orphans
 docker image prune -f >/dev/null

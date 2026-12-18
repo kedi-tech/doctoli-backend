@@ -9,6 +9,8 @@ import { insurerScore } from '../../domain/insurer-score.js';
 import { claimInclude, orderInclude } from '../../views/includes.js';
 import { toPharmacistOrderView } from '../../views/order.views.js';
 import { toEstablishmentInvoiceView } from '../../views/claim.views.js';
+import { toMedicineProposalView } from '../../views/medicine.views.js';
+import { isSameMedicine } from '../../domain/medicine.js';
 import { createOffer, lockOrder, loadOrder, quoteExpiry, recomputeQuote, transitionOrder } from '../../services/order-core.js';
 import { onDelivered } from '../../services/delivery.js';
 import { recomputeFraudSignals } from '../../services/claims.js';
@@ -215,6 +217,7 @@ export function createPharmacyService(app) {
       dispensingClass: i.dispensingClass,
       unitPrice: i.stock[0]?.unitPrice ?? null,
       inStock: i.stock[0]?.inStock ?? false,
+      quantity: i.stock[0]?.quantity ?? null,
       listed: i.stock.length > 0,
     }));
   }
@@ -223,8 +226,38 @@ export function createPharmacyService(app) {
     const pid = pharmacyId(user);
     const row = await db.pharmacyStock.findUnique({ where: { pharmacyId_catalogueItemId: { pharmacyId: pid, catalogueItemId: itemId } } });
     if (!row) throw Errors.business('price_required', 'Fixez d’abord un prix pour cet article.');
+    if (inStock && row.quantity === 0) throw Errors.business('quantity_required', 'La quantité est à 0 : indiquez d’abord ce qu’il y a en rayon.');
     await db.pharmacyStock.update({ where: { pharmacyId_catalogueItemId: { pharmacyId: pid, catalogueItemId: itemId } }, data: { inStock } });
-    return { catalogueItemId: itemId, inStock, unitPrice: row.unitPrice };
+    return { catalogueItemId: itemId, inStock, unitPrice: row.unitPrice, quantity: row.quantity };
+  }
+
+  /** A count is also an availability: zero is out of stock, anything else is on sale. */
+  async function setQuantity(user, itemId, quantity) {
+    const pid = pharmacyId(user);
+    const key = { pharmacyId_catalogueItemId: { pharmacyId: pid, catalogueItemId: itemId } };
+    const row = await db.pharmacyStock.findUnique({ where: key });
+    if (!row) throw Errors.business('price_required', 'Fixez d’abord un prix pour cet article.');
+    await db.pharmacyStock.update({ where: key, data: { quantity, inStock: quantity > 0 } });
+    await audit(db, { actor: user, action: 'stock.quantity', subjectType: 'catalogue', subjectId: itemId, before: { quantity: row.quantity }, after: { quantity } });
+    return { catalogueItemId: itemId, inStock: quantity > 0, unitPrice: row.unitPrice, quantity };
+  }
+
+  async function listProposals(user) {
+    const rows = await db.medicineProposal.findMany({ where: { pharmacyId: pharmacyId(user) }, orderBy: { createdAt: 'desc' }, take: 100 });
+    return rows.map(toMedicineProposalView);
+  }
+
+  async function proposeMedicine(user, body) {
+    const pid = pharmacyId(user);
+    const [items, pending] = await Promise.all([
+      db.catalogueItem.findMany({ select: { name: true, form: true } }),
+      db.medicineProposal.findMany({ where: { pharmacyId: pid, status: 'en_attente' }, select: { name: true, form: true } }),
+    ]);
+    if (items.some((i) => isSameMedicine(i, body))) throw Errors.conflict('medicine_exists', 'Ce médicament est déjà dans le catalogue : cherchez-le et fixez votre prix.');
+    if (pending.some((p) => isSameMedicine(p, body))) throw Errors.conflict('proposal_pending', 'Vous avez déjà proposé ce médicament. La gouvernance doit encore se prononcer.');
+    const p = await db.medicineProposal.create({ data: { ...body, pharmacyId: pid, proposedById: user.accountId } });
+    await audit(db, { actor: user, action: 'medicine.propose', subjectType: 'medicine_proposal', subjectId: p.id, after: body });
+    return toMedicineProposalView(p);
   }
 
   async function setPrice(user, itemId, unitPrice) {
@@ -237,7 +270,7 @@ export function createPharmacyService(app) {
       update: { unitPrice },
     });
     await audit(db, { actor: user, action: 'stock.price', subjectType: 'catalogue', subjectId: itemId, after: { unitPrice } });
-    return { catalogueItemId: itemId, inStock: row.inStock, unitPrice: row.unitPrice };
+    return { catalogueItemId: itemId, inStock: row.inStock, unitPrice: row.unitPrice, quantity: row.quantity };
   }
 
   async function getCounterStatus(user) {
@@ -287,6 +320,9 @@ export function createPharmacyService(app) {
     listInvoices,
     listCatalogue,
     setStock,
+    setQuantity,
+    listProposals,
+    proposeMedicine,
     setPrice,
     getCounterStatus,
     setCounterStatus,

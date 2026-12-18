@@ -7,6 +7,8 @@ import {
   courierHandoverBody,
   itemParams,
   priceBody,
+  proposalBody,
+  quantityBody,
   queueQuery,
   quoteLinesBody,
   rejectBody,
@@ -42,6 +44,9 @@ const pharmacyRoutes = async (app) => {
   app.get('/invoices', { schema: { tags, summary: 'Factures automatiques (listInvoices)' }, handler: (r) => c.listInvoices(r) });
   app.get('/catalogue', { schema: { tags, summary: 'Catalogue avec mes prix et stocks (listCatalogue)' }, handler: (r) => c.listCatalogue(r) });
   app.put('/catalogue/:itemId/stock', { schema: { tags, summary: 'Disponibilité (setStock)', params: itemParams, body: stockBody }, handler: (r) => c.setStock(r) });
+  app.put('/catalogue/:itemId/quantity', { schema: { tags, summary: 'Quantité en rayon (setQuantity)', params: itemParams, body: quantityBody }, handler: (r) => c.setQuantity(r) });
+  app.get('/medicine-proposals', { schema: { tags, summary: 'Mes propositions de médicaments (listProposals)' }, handler: (r) => c.listProposals(r) });
+  app.post('/medicine-proposals', { schema: { tags, summary: 'Proposer un médicament absent du catalogue (proposeMedicine)', body: proposalBody }, handler: async (r, reply) => reply.code(201).send(await c.proposeMedicine(r)) });
   app.put('/catalogue/:itemId/price', { schema: { tags, summary: 'Prix unitaire GNF (setPrice)', params: itemParams, body: priceBody }, handler: (r) => c.setPrice(r) });
   app.get('/counter-status', { schema: { tags, summary: 'Statut du comptoir (getCounterStatus)' }, handler: (r) => c.getCounterStatus(r) });
   app.put('/counter-status', { schema: { tags, summary: 'Ouverte / de garde / fermée (setCounterStatus)', body: counterStatusBody }, handler: (r) => c.setCounterStatus(r) });

@@ -32,6 +32,14 @@ export const retraitHandoverBody = z.discriminatedUnion('method', [
   z.object({ method: z.literal('otp'), code: z.string().regex(/^\d{6}$/) }),
 ]);
 export const stockBody = z.object({ inStock: z.boolean() });
+export const quantityBody = z.object({ quantity: z.number().int().min(0).max(100_000) });
+export const proposalBody = z.object({
+  name: zText(160),
+  form: zText(80),
+  dispensingClass: z.enum(['libre', 'sur_ordonnance']),
+  unitPrice: zGnf.min(1),
+  quantity: z.number().int().min(0).max(100_000),
+});
 export const priceBody = z.object({ unitPrice: zGnf });
 export const counterStatusBody = z.object({
   status: z.enum(['ouverte', 'en_garde', 'fermee']),

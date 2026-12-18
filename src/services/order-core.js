@@ -12,6 +12,7 @@ import { hasActiveRights, remainingCeiling } from '../domain/coverage.js';
 import { preAuthorise } from '../domain/pre-authorisation.js';
 import { distanceMetres } from '../domain/geo.js';
 import { orderInclude } from '../views/includes.js';
+import { returnStock, takeStock } from './stock.js';
 
 export const OFFER_TTL_MS = 90_000;
 
@@ -49,6 +50,9 @@ export async function transitionOrder(
   await t.orderEvent.create({
     data: { orderId: order.id, fromState: order.status, toState: to, actorId: actor?.accountId ?? null, actorRole: actor?.role ?? 'system', note: note?.slice(0, 255) },
   });
+  if (to === 'PREPARE') await takeStock(t, order);
+  // A parcel that left and came back (RETOURNEE) is not put back on sale: the pharmacist decides.
+  if (order.status === 'PREPARE' && to === 'ANNULEE_PATIENT') await returnStock(t, order);
   if (isTerminal(to) && to !== 'LIVRE') await releaseOnFailure(t, order.id, actor, note);
 }
 

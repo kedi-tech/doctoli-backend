@@ -220,6 +220,8 @@ Les noms de méthode sont ceux de `packages/domain/src/contract.ts` et des inter
 | listInvoices | `GET /pharmacy/invoices` |
 | listCatalogue | `GET /pharmacy/catalogue` |
 | setStock / setPrice | `PUT /pharmacy/catalogue/:itemId/stock { inStock }` / `PUT …/price { unitPrice }` |
+| setQuantity | `PUT /pharmacy/catalogue/:itemId/quantity { quantity }` — 0 = rupture ; `quantity: null` dans le catalogue = stock non compté. Baisse à `prepared`, revient si la commande préparée est annulée |
+| listProposals / proposeMedicine | `GET` / `POST /pharmacy/medicine-proposals { name, form, dispensingClass, unitPrice, quantity }` |
 | getCounterStatus / setCounterStatus | `GET` / `PUT /pharmacy/counter-status { status: ouverte \| en_garde \| fermee, onDutyUntil? }` |
 | fiabilité des assureurs | `GET /pharmacy/insurers/scores` |
 
@@ -285,7 +287,7 @@ Un agent rembourse jusqu'à 500 000 GNF inclus. Au-delà, ou pour annuler une co
 
 ### 4.8 Gouvernance (`apps/governance`)
 
-`GET /governance/dashboard?period=` · `GET`/`POST /governance/establishments` · `GET …/:id` · `POST …/:id/documents { type, file? }` · `POST …/:id/documents/:docId/decision { approved }` · `POST …/:id/status { status, reason? }` · `PUT …/:id/commission { commissionBps }` · `GET`/`POST /governance/accounts` · `PATCH /governance/accounts/:id { role?, active?, fullName? }` · `GET /governance/settlements?period=` · `POST /governance/settlements/run { period }` · `POST /governance/settlements/:id/paid` · `GET /governance/audit?subjectType=&subjectId=&actorId=&action=&from=&to=`.
+`GET /governance/dashboard?period=` · `GET`/`POST /governance/establishments` · `GET …/:id` · `POST …/:id/documents { type, file? }` · `POST …/:id/documents/:docId/decision { approved }` · `POST …/:id/status { status, reason? }` · `PUT …/:id/commission { commissionBps }` · `GET`/`POST /governance/accounts` · `PATCH /governance/accounts/:id { role?, active?, fullName? }` · `GET /governance/settlements?period=` · `POST /governance/settlements/run { period }` · `POST /governance/settlements/:id/paid` · `GET /governance/medicine-proposals?status=` · `POST /governance/medicine-proposals/:id/decision { approved: true, name, form, dispensingClass }` ou `{ approved: false, reason }` · `GET /governance/audit?subjectType=&subjectId=&actorId=&action=&from=&to=`.
 
 Le rôle `reader` est en lecture seule (`403` sur toute écriture). Un `administrator` ne peut pas nommer un `owner` ni changer la commission, et le dernier `owner` ne peut pas être retiré.
 

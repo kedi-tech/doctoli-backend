@@ -331,6 +331,7 @@ model Establishment {
   documents     EstablishmentDocument[]
   accounts      Account[]
   stock         PharmacyStock[]
+  proposals     MedicineProposal[]
   tariffs       ActTariff[]
   orders        Order[]                 @relation("OrderPharmacy")
   claims        Claim[]
@@ -395,6 +396,7 @@ model CatalogueItem {
   dispensingClass DispensingClass
   stock           PharmacyStock[]
   formulary       FormularyEntry[]
+  proposals       MedicineProposal[]
 }
 
 model PharmacyStock {
@@ -402,11 +404,43 @@ model PharmacyStock {
   catalogueItemId String
   unitPrice       Int
   inStock         Boolean       @default(true)
+  /// Units on the shelf. Null: the pharmacy does not count this item.
+  quantity        Int?
   updatedAt       DateTime      @updatedAt
   pharmacy        Establishment @relation(fields: [pharmacyId], references: [id])
   item            CatalogueItem @relation(fields: [catalogueItemId], references: [id])
 
   @@id([pharmacyId, catalogueItemId])
+  @@index([catalogueItemId])
+}
+
+enum ProposalStatus {
+  en_attente
+  approuve
+  refuse
+}
+
+/// A medicine missing from the shared catalogue, proposed by a pharmacy and decided by governance.
+model MedicineProposal {
+  id              String          @id @default(cuid())
+  pharmacyId      String
+  proposedById    String
+  name            String          @db.VarChar(160)
+  form            String          @db.VarChar(80)
+  dispensingClass DispensingClass
+  unitPrice       Int
+  quantity        Int
+  status          ProposalStatus  @default(en_attente)
+  reason          String?         @db.VarChar(255)
+  decidedById     String?
+  decidedAt       DateTime?
+  catalogueItemId String?
+  createdAt       DateTime        @default(now())
+  pharmacy        Establishment   @relation(fields: [pharmacyId], references: [id])
+  item            CatalogueItem?  @relation(fields: [catalogueItemId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([pharmacyId, createdAt])
   @@index([catalogueItemId])
 }
 
@@ -587,6 +621,8 @@ model QuoteLine {
   authorisationDecidedBy     String?
   authorisationDecidedAt     DateTime?
   refused                    Boolean             @default(false)
+  /// Units removed from the pharmacy's counted stock when the order was prepared.
+  stockTaken                 Int                 @default(0)
   insurerShare               Int                 @default(0)
   patientShare               Int                 @default(0)
   order                      Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)

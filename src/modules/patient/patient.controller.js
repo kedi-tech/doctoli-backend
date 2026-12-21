@@ -3,6 +3,7 @@ export function createPatientController(s) {
   return {
     recordConsent: (r) => s.recordConsent(r.user, r.body.textVersion, r.ip),
     completeProfile: (r) => s.completeProfile(r.user, r.body),
+    deleteAccount: (r) => s.deleteAccount(r.user),
     skipInsurance: (r) => s.skipInsurance(r.user),
     submitEnrolment: (r) => s.submitEnrolment(r.user, r.body),
     getMember: (r) => s.getMember(r.user),

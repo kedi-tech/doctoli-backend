@@ -24,6 +24,7 @@ import {
   recomputeQuote,
   reserveCeiling,
   transitionOrder } from '../../services/order-core.js';
+import { deletePatientAccount } from '../../services/account-deletion.js';
 import { paymentView, startPayment } from '../../services/payments.js';
 import { isInNetwork } from '../../services/member-qr.js';
 
@@ -62,6 +63,11 @@ export function createPatientService(app) {
       data: { firstName: body.firstName, lastName: body.lastName, birthDate: body.birthDate ? new Date(body.birthDate) : null, commune: body.commune ?? null },
     });
     return { id: p.id, firstName: p.firstName, lastName: p.lastName, birthDate: p.birthDate?.toISOString().slice(0, 10) ?? null, commune: p.commune };
+  }
+
+  async function deleteAccount(user) {
+    patientId(user);
+    return deletePatientAccount(db, user);
   }
 
   async function skipInsurance(user) {
@@ -601,6 +607,7 @@ export function createPatientService(app) {
     hasConsented,
     recordConsent,
     completeProfile,
+    deleteAccount,
     skipInsurance,
     submitEnrolment,
     getMember,

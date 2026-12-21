@@ -1,3 +1,4 @@
+import { env } from '../../config/env.js';
 import { createSmsSender } from '../../integrations/sms.js';
 import { createAuthService } from './auth.service.js';
 import { createAuthController } from './auth.controller.js';
@@ -10,13 +11,13 @@ const authRoutes = async (app) => {
 
   app.post('/otp/request', {
     schema: { tags, summary: 'Demander un code SMS (requestOtp)', security: [], body: requestOtpBody },
-    config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+    config: { rateLimit: { max: env.OTP_DEMO_ENABLED ? 100 : 5, timeWindow: '1 minute' } },
     handler: (req) => controller.requestOtp(req),
   });
 
   app.post('/otp/verify', {
     schema: { tags, summary: 'Vérifier le code et ouvrir une session (verifyOtp)', security: [], body: verifyOtpBody },
-    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    config: { rateLimit: { max: env.OTP_DEMO_ENABLED ? 100 : 10, timeWindow: '1 minute' } },
     handler: (req) => controller.verifyOtp(req),
   });
 

@@ -5,6 +5,8 @@ import { newId } from '../../lib/ids.js';
 import { randomDigits } from '../../lib/crypto.js';
 import { storeEncryptedFile } from '../../lib/files.js';
 import { normalizeGuineanPhone, maskPhone } from '../../domain/session-policy.js';
+import { isSameMedicine, isSimilarMedicine } from '../../domain/medicine.js';
+import { toMedicineProposalView } from '../../views/medicine.views.js';
 import { isRoleOfApp } from '../../domain/roles.js';
 import {
   canAssignRole,
@@ -152,6 +154,67 @@ export function createGovernanceService(app) {
     active: a.active,
     createdAt: a.createdAt.toISOString(),
   });
+
+  // ── Medicine catalogue ────────────────────────────────────
+
+  async function proposalViews(rows) {
+    const [items, authors] = await Promise.all([
+      db.catalogueItem.findMany({ select: { name: true, form: true } }),
+      db.account.findMany({ where: { id: { in: rows.map((p) => p.proposedById) } }, select: { id: true, fullName: true } }),
+    ]);
+    return rows.map((p) => ({
+      ...toMedicineProposalView(p),
+      pharmacy: p.pharmacy,
+      proposedBy: authors.find((a) => a.id === p.proposedById)?.fullName ?? null,
+      similar: items.filter((i) => isSimilarMedicine(i, p)).slice(0, 5).map((i) => (i.form ? `${i.name} (${i.form})` : i.name)),
+    }));
+  }
+
+  const proposalInclude = { pharmacy: { select: { id: true, name: true } } };
+
+  async function listProposals(status) {
+    const rows = await db.medicineProposal.findMany({ where: status ? { status } : {}, include: proposalInclude, orderBy: { createdAt: 'desc' }, take: 200 });
+    return proposalViews(rows);
+  }
+
+  /**
+   * Approval adds the medicine to the shared catalogue and to the shelf of the
+   * pharmacy that asked. If it was added in the meantime, the existing one is used.
+   */
+  async function decideProposal(user, id, body) {
+    requireWrite(user);
+    await tx(db, async (t) => {
+      const p = await t.medicineProposal.findUnique({ where: { id } });
+      if (!p) throw Errors.notFound('Proposition');
+      const decision = { decidedById: user.accountId, decidedAt: new Date() };
+      const claimed = await t.medicineProposal.updateMany({
+        where: { id, status: 'en_attente' },
+        data: body.approved ? { ...decision, status: 'approuve' } : { ...decision, status: 'refuse', reason: body.reason },
+      });
+      if (claimed.count !== 1) throw Errors.conflict('already_decided', 'Cette proposition a déjà été traitée.');
+      if (body.approved) {
+        const { name, form, dispensingClass } = body;
+        const items = await t.catalogueItem.findMany();
+        const item = items.find((i) => isSameMedicine(i, body)) ?? (await t.catalogueItem.create({ data: { id: newId('med'), name, form, dispensingClass } }));
+        await t.pharmacyStock.upsert({
+          where: { pharmacyId_catalogueItemId: { pharmacyId: p.pharmacyId, catalogueItemId: item.id } },
+          create: { pharmacyId: p.pharmacyId, catalogueItemId: item.id, unitPrice: p.unitPrice, quantity: p.quantity, inStock: p.quantity > 0 },
+          update: {},
+        });
+        await t.medicineProposal.update({ where: { id }, data: { name: item.name, form: item.form ?? form, dispensingClass: item.dispensingClass, catalogueItemId: item.id } });
+      }
+      await audit(t, {
+        actor: user,
+        action: body.approved ? 'medicine.approve' : 'medicine.refuse',
+        subjectType: 'medicine_proposal',
+        subjectId: id,
+        before: { name: p.name, form: p.form, dispensingClass: p.dispensingClass },
+        after: body,
+      });
+    });
+    const [view] = await proposalViews([await db.medicineProposal.findUniqueOrThrow({ where: { id }, include: proposalInclude })]);
+    return view;
+  }
 
   async function listAccounts(q) {
     const rows = await db.account.findMany({
@@ -319,6 +382,8 @@ export function createGovernanceService(app) {
     decideDocument,
     setStatus,
     setCommission,
+    listProposals,
+    decideProposal,
     listAccounts,
     createAccount,
     updateAccount,

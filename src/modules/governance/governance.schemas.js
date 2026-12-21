@@ -25,6 +25,13 @@ export const documentDecisionBody = z.object({ approved: z.boolean() });
 export const statusBody = z.object({ status: z.enum(['actif', 'suspendu', 'refuse', 'resilie']), reason: z.string().max(255).optional() });
 export const commissionBody = z.object({ commissionBps: zBps });
 
+export const proposalsQuery = z.object({ status: z.enum(['en_attente', 'approuve', 'refuse']).optional() });
+/** The reviewer may correct what the pharmacy typed before it enters everyone's catalogue. */
+export const proposalDecisionBody = z.discriminatedUnion('approved', [
+  z.object({ approved: z.literal(true), name: zText(160), form: zText(80), dispensingClass: z.enum(['libre', 'sur_ordonnance']) }),
+  z.object({ approved: z.literal(false), reason: zText(255) }),
+]);
+
 export const accountsQuery = z.object({ app: z.enum(APPS).optional(), active: z.coerce.boolean().optional() });
 export const createAccountBody = z.object({
   phone: zPhone,

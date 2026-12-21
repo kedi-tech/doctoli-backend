@@ -11,6 +11,8 @@ import {
   documentDecisionBody,
   documentParams,
   establishmentsQuery,
+  proposalDecisionBody,
+  proposalsQuery,
   runSettlementBody,
   settlementsQuery,
   statusBody,
@@ -31,6 +33,9 @@ const governanceRoutes = async (app) => {
   app.post('/establishments/:id/documents/:docId/decision', { schema: { tags, summary: 'Vérifier / rejeter un document', params: documentParams, body: documentDecisionBody }, handler: (r) => c.decideDocument(r) });
   app.post('/establishments/:id/status', { schema: { tags, summary: 'Activer, suspendre, refuser, résilier', params: zIdParam, body: statusBody }, handler: (r) => c.setStatus(r) });
   app.put('/establishments/:id/commission', { schema: { tags, summary: 'Commission en bps (propriétaire, ≤ 2 500)', params: zIdParam, body: commissionBody }, handler: (r) => c.setCommission(r) });
+
+  app.get('/medicine-proposals', { schema: { tags, summary: 'Médicaments proposés par les pharmacies', querystring: proposalsQuery }, handler: (r) => c.listProposals(r) });
+  app.post('/medicine-proposals/:id/decision', { schema: { tags, summary: 'Approuver (en corrigeant) ou refuser un médicament', params: zIdParam, body: proposalDecisionBody }, handler: (r) => c.decideProposal(r) });
 
   app.get('/accounts', { schema: { tags, summary: 'Comptes du personnel', querystring: accountsQuery }, handler: (r) => c.listAccounts(r) });
   app.post('/accounts', { schema: { tags, summary: 'Créer un compte nominatif', body: createAccountBody }, handler: async (r, reply) => reply.code(201).send(await c.createAccount(r)) });

@@ -410,6 +410,7 @@ export function createPatientService(app) {
         for (const item of body.items) {
           const s = stock.find((x) => x.catalogueItemId === item.catalogueItemId);
           if (!s || !s.inStock) throw Errors.business('out_of_stock', 'Un ou plusieurs articles ne sont pas disponibles dans cette pharmacie.', { catalogueItemId: item.catalogueItemId });
+          if (s.quantity !== null && s.quantity < item.quantity) throw Errors.business('out_of_stock', `« ${s.item.name} » : il n’en reste que ${s.quantity} dans cette pharmacie.`, { catalogueItemId: item.catalogueItemId });
           if (s.item.dispensingClass !== 'libre') throw Errors.business('prescription_required', `« ${s.item.name} » nécessite une ordonnance.`);
         }
         const id = newOrderId();

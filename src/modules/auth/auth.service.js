@@ -5,8 +5,9 @@ import { newId } from '../../lib/ids.js';
 import { DEMO_OTP_CODE, IDLE_TIMEOUT_MS, isIdleExpired, maskPhone, normalizeGuineanPhone } from '../../domain/session-policy.js';
 import { UNKNOWN_NUMBER_MESSAGES } from '../../domain/roles.js';
 
-const RESEND_COOLDOWN_MS = 60_000;
-const MAX_OTP_PER_HOUR = 5;
+// Demo mode (refused in production) sends no real SMS: testers may sign in repeatedly.
+const RESEND_COOLDOWN_MS = env.OTP_DEMO_ENABLED ? 1_000 : 60_000;
+const MAX_OTP_PER_HOUR = env.OTP_DEMO_ENABLED ? 200 : 5;
 const DAY_MS = 86_400_000;
 export function createAuthService(app, sms) {
   const db = app.db;

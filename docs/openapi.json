@@ -545,6 +545,19 @@
         }
       }
     },
+    "/v1/patient/account": {
+      "delete": {
+        "summary": "Supprimer définitivement mon compte (deleteAccount)",
+        "tags": [
+          "Patient"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
     "/v1/patient/member": {
       "get": {
         "summary": "Ma carte d’assuré et mes droits (getMember)",
@@ -2124,6 +2137,122 @@
             "required": true
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/pharmacy/catalogue/{itemId}/quantity": {
+      "put": {
+        "summary": "Quantité en rayon (setQuantity)",
+        "tags": [
+          "Pharmacie"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000
+                  }
+                },
+                "required": [
+                  "quantity"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "in": "path",
+            "name": "itemId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/pharmacy/medicine-proposals": {
+      "get": {
+        "summary": "Mes propositions de médicaments (listProposals)",
+        "tags": [
+          "Pharmacie"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      },
+      "post": {
+        "summary": "Proposer un médicament absent du catalogue (proposeMedicine)",
+        "tags": [
+          "Pharmacie"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "form": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "dispensingClass": {
+                    "type": "string",
+                    "enum": [
+                      "libre",
+                      "sur_ordonnance"
+                    ]
+                  },
+                  "unitPrice": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2000000000
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100000
+                  }
+                },
+                "required": [
+                  "name",
+                  "form",
+                  "dispensingClass",
+                  "unitPrice",
+                  "quantity"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Default Response"
@@ -4987,6 +5116,125 @@
                 },
                 "required": [
                   "commissionBps"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/governance/medicine-proposals": {
+      "get": {
+        "summary": "Médicaments proposés par les pharmacies",
+        "tags": [
+          "Gouvernance"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "en_attente",
+                "approuve",
+                "refuse"
+              ]
+            },
+            "in": "query",
+            "name": "status",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/v1/governance/medicine-proposals/{id}/decision": {
+      "post": {
+        "summary": "Approuver (en corrigeant) ou refuser un médicament",
+        "tags": [
+          "Gouvernance"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "approved": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "form": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "dispensingClass": {
+                        "type": "string",
+                        "enum": [
+                          "libre",
+                          "sur_ordonnance"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "approved",
+                      "name",
+                      "form",
+                      "dispensingClass"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "approved": {
+                        "type": "boolean",
+                        "enum": [
+                          false
+                        ]
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255
+                      }
+                    },
+                    "required": [
+                      "approved",
+                      "reason"
+                    ]
+                  }
                 ]
               }
             }

@@ -172,6 +172,7 @@ Les noms de méthode sont ceux de `packages/domain/src/contract.ts` et des inter
 | completeProfile | `PUT /patient/profile` `{ firstName, lastName, birthDate?, commune? }` |
 | attachInsurance / submitEnrolment | `POST /patient/enrolment` (voir §5.1) |
 | skipInsurance | `POST /patient/insurance/skip` |
+| deleteAccount | `DELETE /patient/account` → `{ deleted: true }`. Définitif, sans consentement préalable requis. `409 orders_in_progress` si une commande est en cours |
 
 ### 4.2 `PatientApi` et interfaces locales du patient
 

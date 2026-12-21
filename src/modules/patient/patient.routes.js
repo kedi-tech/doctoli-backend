@@ -39,6 +39,9 @@ const patientRoutes = async (app) => {
     handler: (r) => c.submitEnrolment(r),
   });
 
+  // Allowed without consent: refusing the processing must not trap the data.
+  app.delete('/account', { schema: { tags, summary: 'Supprimer définitivement mon compte (deleteAccount)' }, config: { skipConsent: true }, handler: (r) => c.deleteAccount(r) });
+
   // Member card
   app.get('/member', { schema: { tags, summary: 'Ma carte d’assuré et mes droits (getMember)' }, handler: (r) => c.getMember(r) });
   app.get('/member/qr-key', { schema: { tags, summary: 'Clé de signature du QR rotatif (60 s)' }, handler: (r) => c.getQrKey(r) });

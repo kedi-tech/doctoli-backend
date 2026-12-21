@@ -5,6 +5,7 @@
 import { env } from '../config/env.js';
 import { tx } from '../lib/prisma.js';
 import { lockOrder, OFFER_TTL_MS, transitionOrder, createOffer } from '../services/order-core.js';
+import { purgeClaimedImages } from '../services/account-deletion.js';
 import { settlePayment } from '../services/payments.js';
 
 /** Offers expire after 90 s; an order still waiting for a courier gets a fresh offer. */
@@ -66,16 +67,17 @@ async function expireRights(app) {
   return res.count;
 }
 
-/** Housekeeping: OTPs, idempotency records, replay nonces, dead sessions. */
+/** Housekeeping: OTPs, idempotency records, replay nonces, dead sessions, photos of deleted accounts. */
 async function purge(app) {
   const now = Date.now();
-  const [a, b, c, d] = await Promise.all([
+  const [a, b, c, d, images] = await Promise.all([
     app.db.otpChallenge.deleteMany({ where: { expiresAt: { lt: new Date(now - 86_400_000) } } }),
     app.db.idempotencyKey.deleteMany({ where: { createdAt: { lt: new Date(now - 7 * 86_400_000) } } }),
     app.db.qrNonce.deleteMany({ where: { usedAt: { lt: new Date(now - 10 * 60_000) } } }),
     app.db.session.deleteMany({ where: { OR: [{ expiresAt: { lt: new Date(now) } }, { revokedAt: { lt: new Date(now - 30 * 86_400_000) } }] } }),
+    purgeClaimedImages(app.db),
   ]);
-  return a.count + b.count + c.count + d.count;
+  return a.count + b.count + c.count + d.count + images;
 }
 
 const JOBS = [

@@ -11,6 +11,8 @@ export function createOpsController(s) {
     cancel: (r) => s.cancel(r.user, r.params.id, r.body.reason),
     listDeliveries: () => s.listDeliveries(),
     listCouriers: () => s.listCouriers(),
+    approveCourier: (r) => s.reviewCourier(r.user, r.params.id, 'approve'),
+    refuseCourier: (r) => s.reviewCourier(r.user, r.params.id, 'refuse'),
     listIncidents: (r) => s.listIncidents(r.query.status),
     createIncident: (r) => s.createIncident(r.user, r.body),
     resolveIncident: (r) => s.resolveIncident(r.user, r.params.id, r.body.resolution),

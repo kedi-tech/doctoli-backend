@@ -42,6 +42,8 @@ export const Errors = {
   rightsNotVerified: () => new AppError(403, 'rights_not_verified', 'Droits non vérifiés : prise en charge impossible.'),
   outOfNetwork: (insurer) => new AppError(403, 'out_of_network', `Cet établissement n'est pas dans le réseau de ${insurer}.`),
   accountDisabled: () => new AppError(403, 'account_disabled', 'Ce compte est désactivé.'),
+  courierPending: () => new AppError(403, 'courier_pending', 'Votre compte coursier attend la validation de l’équipe DÔCTÔLI.'),
+  courierRefused: () => new AppError(403, 'courier_refused', 'Votre inscription comme coursier a été refusée.'),
   // 404
   notFound: (what = 'Ressource') => new AppError(404, 'not_found', `${what} introuvable.`),
   unknownAccount: (message) => new AppError(404, 'unknown_account', message),

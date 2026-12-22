@@ -24,6 +24,8 @@ const opsRoutes = async (app) => {
   app.post('/orders/:id/cancel', { schema: { tags, summary: 'Annuler (commande payée : superviseur)', params: zOrderIdParam, body: reasonBody }, handler: (r) => c.cancel(r) });
   app.get('/deliveries', { schema: { tags, summary: 'Livraisons en cours' }, handler: () => c.listDeliveries() });
   app.get('/couriers', { schema: { tags, summary: 'Coursiers et disponibilité' }, handler: () => c.listCouriers() });
+  app.post('/couriers/:id/approve', { schema: { tags, summary: 'Valider un coursier inscrit (superviseur)', params: zIdParam }, handler: (r) => c.approveCourier(r) });
+  app.post('/couriers/:id/refuse', { schema: { tags, summary: 'Refuser un coursier inscrit (superviseur)', params: zIdParam }, handler: (r) => c.refuseCourier(r) });
   app.get('/incidents', { schema: { tags, summary: 'Incidents', querystring: incidentsQuery }, handler: (r) => c.listIncidents(r) });
   app.post('/incidents', { schema: { tags, summary: 'Déclarer un incident', body: incidentBody }, handler: async (r, reply) => reply.code(201).send(await c.createIncident(r)) });
   app.post('/incidents/:id/resolve', { schema: { tags, summary: 'Résoudre un incident', params: zIdParam, body: resolveBody }, handler: (r) => c.resolveIncident(r) });

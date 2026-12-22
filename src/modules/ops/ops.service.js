@@ -142,8 +142,30 @@ export function createOpsService(app) {
   }
 
   async function listCouriers() {
-    const rows = await db.courier.findMany({ include: { account: { select: { active: true } }, _count: { select: { orders: { where: { status: 'EN_COURS_DE_LIVRAISON' } } } } } });
-    return rows.map((c) => ({ id: c.id, fullName: c.fullName, online: c.online, active: c.account.active, activeDeliveries: c._count.orders }));
+    const rows = await db.courier.findMany({ include: { account: { select: { active: true, phone: true, createdAt: true } }, _count: { select: { orders: { where: { status: 'EN_COURS_DE_LIVRAISON' } } } } } });
+    return rows.map((c) => ({
+      id: c.id,
+      fullName: c.fullName,
+      online: c.online,
+      active: c.account.active,
+      activeDeliveries: c._count.orders,
+      status: c.status,
+      phone: c.account.phone,
+      registeredAt: c.account.createdAt.toISOString(),
+    }));
+  }
+
+  /** Self-registered couriers: a supervisor approves or refuses them before they may go online. */
+  async function reviewCourier(user, courierId, decision) {
+    if (role(user) !== 'SUPERVISEUR') throw Errors.supervisorOnly('Seul un superviseur peut valider un coursier.');
+    const status = decision === 'approve' ? 'approuve' : 'refuse';
+    const before = await db.courier.findUnique({ where: { id: courierId }, select: { status: true } });
+    if (!before) throw Errors.notFound('Coursier');
+    await tx(db, async (t) => {
+      await t.courier.update({ where: { id: courierId }, data: { status, ...(status === 'refuse' ? { online: false } : {}) } });
+      await audit(t, { actor: user, action: `ops.courier_${decision}`, subjectType: 'courier', subjectId: courierId, before: { status: before.status }, after: { status } });
+    });
+    return { id: courierId, status };
   }
 
   async function listIncidents(status) {
@@ -182,6 +204,7 @@ export function createOpsService(app) {
     cancel,
     listDeliveries,
     listCouriers,
+    reviewCourier,
     listIncidents,
     createIncident,
     resolveIncident,

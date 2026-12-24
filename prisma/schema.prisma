@@ -711,10 +711,18 @@ model Courier {
   lastLat       Float?
   lastLng       Float?
   walletBalance BigInt        @default(0)
+  /// Self-registered couriers start `en_attente`; ops approves them before they may go online.
+  status        CourierStatus @default(approuve)
   account       Account       @relation(fields: [accountId], references: [id])
   wallet        WalletEntry[]
   payouts       Payout[]
   orders        Order[]
+}
+
+enum CourierStatus {
+  en_attente
+  approuve
+  refuse
 }
 
 enum OfferStatus {

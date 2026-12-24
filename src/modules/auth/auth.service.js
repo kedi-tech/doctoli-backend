@@ -9,6 +9,15 @@ import { UNKNOWN_NUMBER_MESSAGES } from '../../domain/roles.js';
 const RESEND_COOLDOWN_MS = env.OTP_DEMO_ENABLED ? 1_000 : 60_000;
 const MAX_OTP_PER_HOUR = env.OTP_DEMO_ENABLED ? 200 : 5;
 const DAY_MS = 86_400_000;
+
+/** Which accounts each unified client may open. Order decides the OTP challenge's app, and the picker's order. */
+export const SURFACE_APPS = {
+  web: ['pharmacy', 'clinic', 'insurer', 'ops', 'governance'],
+  mobile: ['patient', 'courier'],
+};
+const SELECT_AUDIENCE = 'doctoli-select';
+const SELECTION_TTL_SEC = 600;
+const UNKNOWN_WEB_MESSAGE = "Ce numéro n'est lié à aucun compte professionnel DÔCTÔLI.";
 export function createAuthService(app, sms) {
   const db = app.db;
 
@@ -31,7 +40,10 @@ export function createAuthService(app, sms) {
   async function requestOtp(phoneInput, appName, meta) {
     const phone = normalize(phoneInput);
     if (appName !== 'patient') await findStaffAccount(phone, appName);
+    return sendCode(phone, appName, meta);
+  }
 
+  async function sendCode(phone, appName, meta) {
     const now = Date.now();
     const recent = await db.otpChallenge.findMany({
       where: { phone, app: appName, createdAt: { gte: new Date(now - 3_600_000) } },
@@ -123,6 +135,10 @@ export function createAuthService(app, sms) {
       courierId: claims.cou ?? null,
       idleTimeoutSec: idle === null ? null : idle / 1000,
     };
+    if (account.app === 'courier' && claims.cou) {
+      const courier = await db.courier.findUnique({ where: { id: claims.cou }, select: { status: true } });
+      return { ...base, courierStatus: courier?.status ?? null };
+    }
     if (account.app !== 'patient' || !claims.pat) return base;
     const patient = await db.patient.findUnique({
       where: { id: claims.pat },
@@ -154,19 +170,119 @@ export function createAuthService(app, sms) {
     const account = appName === 'patient' ? null : await findStaffAccount(phone, appName);
     await verifyCode(phone, appName, code);
     const resolved = account ?? (await ensurePatientAccount(phone));
+    return openSession(resolved, meta);
+  }
 
+  async function openSession(account, meta) {
     const refreshToken = randomToken(48);
     const session = await db.session.create({
       data: {
-        accountId: resolved.id,
-        app: appName,
+        accountId: account.id,
+        app: account.app,
         refreshTokenHash: refreshHash(refreshToken),
         expiresAt: new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * DAY_MS),
         ip: meta.ip,
         userAgent: meta.userAgent?.slice(0, 255),
       },
     });
-    return issueTokens(resolved, session.id, refreshToken);
+    return issueTokens(account, session.id, refreshToken);
+  }
+
+  // ───────────── Unified sign-in: one login per surface, the account decides the dashboard ─────────────
+
+  async function surfaceAccounts(phone, surface) {
+    const apps = SURFACE_APPS[surface];
+    const rows = await db.account.findMany({
+      where: { phone, app: { in: apps } },
+      include: { establishment: { select: { name: true } }, insurer: { select: { name: true } }, courier: { select: { status: true } } },
+    });
+    const active = rows.filter((a) => a.active);
+    if (rows.length > 0 && active.length === 0) throw Errors.accountDisabled();
+    // A courier account whose Courier row is missing cannot sign in (claimsFor refuses it).
+    return active
+      .filter((a) => a.app !== 'courier' || a.courier)
+      .sort((a, b) => apps.indexOf(a.app) - apps.indexOf(b.app));
+  }
+
+  /** The OTP challenge row needs one app; it is derived the same way at request and at verify. */
+  function challengeApp(surface, accounts) {
+    return surface === 'mobile' ? 'patient' : accounts[0].app;
+  }
+
+  function describe(a) {
+    return {
+      accountId: a.id,
+      app: a.app,
+      role: a.role,
+      fullName: a.fullName,
+      organisation: a.establishment?.name ?? a.insurer?.name ?? null,
+      courierStatus: a.courier?.status ?? null,
+    };
+  }
+
+  const selectionToken = (phone, surface) =>
+    app.jwt.sign({ kind: 'select', phone, surface }, { aud: SELECT_AUDIENCE, expiresIn: SELECTION_TTL_SEC });
+
+  function readSelectionToken(token, surface) {
+    let payload;
+    try {
+      payload = app.jwt.verify(token, { allowedAud: SELECT_AUDIENCE });
+    } catch {
+      throw Errors.otpExpired();
+    }
+    if (payload.kind !== 'select' || payload.surface !== surface) throw Errors.unauthenticated();
+    return payload.phone;
+  }
+
+  async function startSignIn(phoneInput, surface, meta) {
+    const phone = normalize(phoneInput);
+    const accounts = await surfaceAccounts(phone, surface);
+    if (surface === 'web' && accounts.length === 0) throw Errors.unknownAccount(UNKNOWN_WEB_MESSAGE);
+    return sendCode(phone, challengeApp(surface, accounts), meta);
+  }
+
+  /**
+   * One account: signed in. Several: the client shows a picker and calls `selectAccount`.
+   * None (mobile only): the client asks "patient or courier?" and calls `register`.
+   */
+  async function finishSignIn(phoneInput, surface, code, meta) {
+    const phone = normalize(phoneInput);
+    const accounts = await surfaceAccounts(phone, surface);
+    if (surface === 'web' && accounts.length === 0) throw Errors.unknownAccount(UNKNOWN_WEB_MESSAGE);
+    await verifyCode(phone, challengeApp(surface, accounts), code);
+    if (accounts.length === 1) return { status: 'signed_in', ...(await openSession(accounts[0], meta)) };
+    return {
+      status: accounts.length === 0 ? 'choose_role' : 'choose_account',
+      selectionToken: selectionToken(phone, surface),
+      accounts: accounts.map(describe),
+    };
+  }
+
+  async function selectAccount(token, surface, accountId, meta) {
+    const phone = readSelectionToken(token, surface);
+    const account = (await surfaceAccounts(phone, surface)).find((a) => a.id === accountId);
+    if (!account) throw Errors.forbidden();
+    return { status: 'signed_in', ...(await openSession(account, meta)) };
+  }
+
+  /** Mobile signup: the person says who they are. A courier waits for ops approval before going online. */
+  async function register(token, as, fullName, meta) {
+    const phone = readSelectionToken(token, 'mobile');
+    if (as === 'patient') return { status: 'signed_in', ...(await openSession(await ensurePatientAccount(phone), meta)) };
+
+    const name = fullName?.trim();
+    if (!name) throw Errors.validation([{ path: ['fullName'], message: 'Nom complet obligatoire.' }]);
+    const existing = await db.account.findUnique({ where: { phone_app: { phone, app: 'courier' } }, include: { courier: true } });
+    if (existing) {
+      if (!existing.active) throw Errors.accountDisabled();
+      if (existing.courier) return { status: 'signed_in', ...(await openSession(existing, meta)) };
+    }
+    const account = await db.$transaction(async (t) => {
+      const a = existing ?? (await t.account.create({ data: { phone, app: 'courier', role: 'coursier', fullName: name } }));
+      await t.courier.create({ data: { id: newId('cou'), accountId: a.id, fullName: name, badgeCode: `C${randomDigits(7)}`, status: 'en_attente' } });
+      return a;
+    });
+    return { status: 'signed_in', ...(await openSession(account, meta)) };
   }
 
   /** restoreSession: a stored refresh token gives a new pair, with no OTP. Tokens rotate on every use. */
@@ -205,5 +321,5 @@ export function createAuthService(app, sms) {
     return sessionProfile(account, await claimsFor(account, sessionId));
   }
 
-  return { requestOtp, verifyOtp, refresh, logout, me };
+  return { requestOtp, verifyOtp, refresh, logout, me, startSignIn, finishSignIn, selectAccount, register };
 }

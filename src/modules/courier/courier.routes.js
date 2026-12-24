@@ -1,4 +1,5 @@
 import { zOrderIdParam } from '../../lib/http.js';
+import { Errors } from '../../lib/errors.js';
 import { createCourierService } from './courier.service.js';
 import { createCourierController } from './courier.controller.js';
 import { arrivalBody, failedBody, offerParams, onlineBody, scanBody, syncBody } from './courier.schemas.js';
@@ -8,6 +9,13 @@ const tags = ['Coursier'];
 const courierRoutes = async (app) => {
   const c = createCourierController(createCourierService(app));
   app.addHook('onRequest', app.requireApp('courier', ['coursier']));
+  // A self-registered courier may see their badge, nothing else, until ops approves them.
+  app.addHook('onRequest', async (req) => {
+    if (req.routeOptions.url?.endsWith('/badge')) return;
+    const me = await app.db.courier.findUnique({ where: { id: req.user.courierId }, select: { status: true } });
+    if (me?.status === 'en_attente') throw Errors.courierPending();
+    if (me?.status === 'refuse') throw Errors.courierRefused();
+  });
 
   app.post('/online', { schema: { tags, summary: 'Passer en ligne (goOnline)', body: onlineBody }, handler: (r) => c.goOnline(r) });
   app.post('/offline', { schema: { tags, summary: 'Passer hors ligne (goOffline)' }, handler: (r) => c.goOffline(r) });

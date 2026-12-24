@@ -14,7 +14,8 @@ services:
       timeout: 5s
       retries: 60
 
-  # Migrations, then the demo accounts. The seed refuses NODE_ENV=production.
+  # Migrations only: the data is real now, so the demo seed is no longer run.
+  # (Sign-in still accepts the demo code 000000 and sends no SMS.)
   migrate:
     build:
       context: .
@@ -22,7 +23,7 @@ services:
     environment:
       NODE_ENV: development
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD}@mysql:3306/doctoli
-    command: sh -c "npx prisma migrate deploy && node prisma/seed.js"
+    command: npx prisma migrate deploy
     depends_on:
       mysql:
         condition: service_healthy
@@ -41,7 +42,7 @@ services:
       OTP_DEMO_ENABLED: "true"
       SMS_ENABLED: "false"
       DATABASE_URL: mysql://root:${MYSQL_ROOT_PASSWORD}@mysql:3306/doctoli
-      CORS_ORIGINS: http://${SERVER_IP}:3001,http://${SERVER_IP}:3002,http://${SERVER_IP}:3003,http://${SERVER_IP}:3004,http://${SERVER_IP}:3005,http://${SERVER_IP}:3006,http://${SERVER_IP}:3007
+      CORS_ORIGINS: http://${SERVER_IP}:3001,http://${SERVER_IP}:3002,http://${SERVER_IP}:3003,http://${SERVER_IP}:3004,http://${SERVER_IP}:3005,http://${SERVER_IP}:3006,http://${SERVER_IP}:3007,http://${SERVER_IP}:3009
       RATE_LIMIT_MAX: "2000"
       # Reached directly on the IP for now. Set to "true" once a reverse proxy
       # serves https://doctoli.kedi-tech.com, so rate limits use the visitor's IP.
